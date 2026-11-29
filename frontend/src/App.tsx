@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Header } from "./components/Header";
 import { Sidebar } from "./components/Sidebar";
 import { ChatPanel } from "./components/ChatPanel";
+import { useEngineStatus } from "./hooks/useEngineStatus";
 
 export interface Source {
   id: string;
@@ -13,6 +14,7 @@ function App() {
   const [sources, setSources] = useState<Source[]>([]);
   const [activeNamespace, setActiveNamespace] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const engineStatus = useEngineStatus();
 
   const handleIngestSuccess = (name: string, type: "url" | "file") => {
     const newSource: Source = {
@@ -33,7 +35,7 @@ function App() {
   return (
     <div className="h-screen bg-[#0f1117] text-white flex flex-col overflow-hidden">
       <Header
-        engineOnline={true}
+        engineStatus={engineStatus}
         onToggleSidebar={() => setSidebarOpen(prev => !prev)}
         sidebarOpen={sidebarOpen}
       />

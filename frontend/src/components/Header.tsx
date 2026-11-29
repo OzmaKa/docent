@@ -1,10 +1,24 @@
+import type { EngineStatus } from "../hooks/useEngineStatus";
+
 interface HeaderProps {
-  engineOnline: boolean;
+  engineStatus: EngineStatus;
   onToggleSidebar: () => void;
   sidebarOpen: boolean;
 }
 
-export function Header({ engineOnline, onToggleSidebar, sidebarOpen }: HeaderProps) {
+const STATUS_DOT: Record<EngineStatus, string> = {
+  online: "bg-emerald-400",
+  checking: "bg-amber-400 animate-pulse",
+  offline: "bg-red-400",
+};
+
+const STATUS_LABEL: Record<EngineStatus, string> = {
+  online: "RAG engine online",
+  checking: "Waking up the engine…",
+  offline: "Engine offline",
+};
+
+export function Header({ engineStatus, onToggleSidebar, sidebarOpen }: HeaderProps) {
   return (
     <header className="h-12 border-b border-white/[0.06] flex items-center justify-between px-4 shrink-0 bg-[#0f1117]">
       <div className="flex items-center gap-2.5">
@@ -40,9 +54,9 @@ export function Header({ engineOnline, onToggleSidebar, sidebarOpen }: HeaderPro
 
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-1.5">
-          <div className={`w-1.5 h-1.5 rounded-full ${engineOnline ? "bg-emerald-400" : "bg-red-400"}`} />
+          <div className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[engineStatus]}`} />
           <span className="hidden sm:block text-xs text-white/50">
-            {engineOnline ? "RAG engine online" : "Engine offline"}
+            {STATUS_LABEL[engineStatus]}
           </span>
         </div>
         <a
