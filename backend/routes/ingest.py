@@ -1,8 +1,9 @@
 import logging
 
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
 from schemas.models import IngestURLRequest, IngestResponse
 from services.ingest_service import ingest_url, ingest_file, UserInputError
+from services.rate_limit import ingest_limiter
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -10,7 +11,7 @@ logger = logging.getLogger(__name__)
 GENERIC_ERROR = "Something went wrong while processing your request. Please try again."
 
 
-@router.post("/url", response_model=IngestResponse)
+@router.post("/url", response_model=IngestResponse, dependencies=[Depends(ingest_limiter)])
 async def ingest_url_endpoint(request: IngestURLRequest):
     try:
         chunk_count = await ingest_url(request.url, request.name)
@@ -30,7 +31,7 @@ async def ingest_url_endpoint(request: IngestURLRequest):
         raise HTTPException(status_code=500, detail=GENERIC_ERROR)
 
 
-@router.post("/file", response_model=IngestResponse)
+@router.post("/file", response_model=IngestResponse, dependencies=[Depends(ingest_limiter)])
 async def ingest_file_endpoint(
     file: UploadFile = File(...),
     name: str = Form(...),

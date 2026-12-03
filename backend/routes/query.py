@@ -1,9 +1,10 @@
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from schemas.models import QueryRequest, QueryResponse
 from services.rag_service import query_documents, stream_query_documents
+from services.rate_limit import query_limiter
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -11,7 +12,7 @@ logger = logging.getLogger(__name__)
 GENERIC_ERROR = "Something went wrong while processing your question. Please try again."
 
 # ── Non-streaming endpoint — kept for simple integrations / testing ──────────
-@router.post("/query", response_model=QueryResponse)
+@router.post("/query", response_model=QueryResponse, dependencies=[Depends(query_limiter)])
 async def query_endpoint(request: QueryRequest):
     try:
         result = await query_documents(
@@ -31,7 +32,7 @@ async def query_endpoint(request: QueryRequest):
 
 
 # ── Streaming endpoint — SSE, used by the chat UI ─────────────────────────────
-@router.post("/stream")
+@router.post("/stream", dependencies=[Depends(query_limiter)])
 async def query_stream_endpoint(request: QueryRequest):
     return StreamingResponse(
         stream_query_documents(
