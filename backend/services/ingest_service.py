@@ -27,6 +27,12 @@ _ALLOWED_TYPES = {
 }
 
 
+class UserInputError(ValueError):
+    """The request is invalid because of what the user sent. Its message is safe
+    to show to the client (HTTP 400). Any other exception is treated as an
+    internal error: logged on the server, generic message for the client."""
+
+
 def get_pinecone_index():
     pc = Pinecone(api_key=os.getenv("PINECONE_API_KEY"))
     index_name = "doc-assistant"
@@ -67,7 +73,7 @@ def store_in_pinecone(docs: list[Document], namespace: str) -> int:
 def validate_source_name(name: str) -> None:
     """Reject names Pinecone can't accept, with a clear message (-> HTTP 400)."""
     if not _SOURCE_NAME_RE.match(name or ""):
-        raise ValueError(
+        raise UserInputError(
             "Source name must use English letters, numbers, spaces, '-', '_' or '.', "
             "start with a letter or number, and be at most 64 characters. "
             "Non-English names are not supported yet."
@@ -85,18 +91,18 @@ def parse_github_repo_url(url: str) -> tuple[str, str]:
 
     # hostname gives the real domain, even with "user@" or a port in the URL
     if parsed.scheme != "https" or parsed.hostname != "github.com":
-        raise ValueError("Only https://github.com/<owner>/<repo> URLs are supported")
+        raise UserInputError("Only https://github.com/<owner>/<repo> URLs are supported")
 
     parts = [p for p in parsed.path.split("/") if p]
     if len(parts) < 2:
-        raise ValueError("URL must look like https://github.com/<owner>/<repo>")
+        raise UserInputError("URL must look like https://github.com/<owner>/<repo>")
 
     owner, repo = parts[0], parts[1]
     if repo.endswith(".git"):
         repo = repo[:-4]
 
     if not _OWNER_RE.match(owner) or not _REPO_RE.match(repo) or repo in (".", ".."):
-        raise ValueError("Invalid GitHub owner or repo name")
+        raise UserInputError("Invalid GitHub owner or repo name")
 
     return owner, repo
 
@@ -110,7 +116,7 @@ async def ingest_url(url: str, name: str) -> int:
         response = await client.get(raw_url)
 
     if response.status_code != 200:
-        raise ValueError(f"Could not fetch README from {owner}/{repo} (branch: main)")
+        raise UserInputError(f"Could not fetch README from {owner}/{repo} (branch: main)")
 
     docs = chunk_text(response.text)
     return await asyncio.to_thread(store_in_pinecone, docs, name)
@@ -120,9 +126,9 @@ def _validate_file_type(filename: str | None, content_type: str | None) -> str:
     """Return the file extension if both extension and content_type are allowed."""
     ext = os.path.splitext((filename or "").lower())[1]
     if ext not in _ALLOWED_TYPES:
-        raise ValueError("Unsupported file type. Allowed: .pdf, .txt, .md")
+        raise UserInputError("Unsupported file type. Allowed: .pdf, .txt, .md")
     if content_type not in _ALLOWED_TYPES[ext]:
-        raise ValueError(f"File content type '{content_type}' does not match '{ext}'")
+        raise UserInputError(f"File content type '{content_type}' does not match '{ext}'")
     return ext
 
 
@@ -133,7 +139,7 @@ def _extract_pdf_text(content: bytes) -> str:
         pages = [page.extract_text() for page in reader.pages]
     except Exception:
         # corrupted / encrypted / malformed PDF -> a user error, not a server bug
-        raise ValueError("Could not read this PDF. It may be corrupted or encrypted.")
+        raise UserInputError("Could not read this PDF. It may be corrupted or encrypted.")
     return "\n".join(p for p in pages if p)
 
 
@@ -144,15 +150,20 @@ async def ingest_file(file, name: str) -> int:
     # read at most MAX+1 bytes: if we get more than MAX, the file is too big
     content = await file.read(MAX_FILE_BYTES + 1)
     if len(content) > MAX_FILE_BYTES:
-        raise ValueError(f"File too large. Maximum size is {MAX_FILE_BYTES // (1024 * 1024)} MB")
+        raise UserInputError(
+            f"File too large. Maximum size is {MAX_FILE_BYTES // (1024 * 1024)} MB"
+        )
 
     if ext == ".pdf":
         text = await asyncio.to_thread(_extract_pdf_text, content)
     else:
-        text = content.decode("utf-8")  # UnicodeDecodeError is a ValueError -> 400
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            raise UserInputError("This file is not valid UTF-8 text.")
 
     if not text.strip():
-        raise ValueError("No readable text found in this file")
+        raise UserInputError("No readable text found in this file")
 
     docs = chunk_text(text)
     return await asyncio.to_thread(store_in_pinecone, docs, name)

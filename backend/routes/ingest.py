@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from schemas.models import IngestURLRequest, IngestResponse
-from services.ingest_service import ingest_url, ingest_file
+from services.ingest_service import ingest_url, ingest_file, UserInputError
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -20,10 +20,11 @@ async def ingest_url_endpoint(request: IngestURLRequest):
             chunk_count=chunk_count,
             message=f"Successfully ingested {chunk_count} chunks from {request.url}"
         )
-    except ValueError as e:
-        # user-caused errors (bad URL, unsupported file type) -> 400, not 500
+    except UserInputError as e:
+        # errors caused by what the user sent (bad URL, unsupported file) -> 400
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
+        # anything else (including a ValueError from a library) is internal:
         # full traceback goes to the server logs, the client gets a generic message
         logger.exception("Unexpected error in /ingest/url")
         raise HTTPException(status_code=500, detail=GENERIC_ERROR)
@@ -44,7 +45,7 @@ async def ingest_file_endpoint(
             chunk_count=chunk_count,
             message=f"Successfully ingested {chunk_count} chunks from {file.filename}"
         )
-    except ValueError as e:
+    except UserInputError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
         logger.exception("Unexpected error in /ingest/file")
