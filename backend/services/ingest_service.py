@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import httpx
 import PyPDF2
 import io
@@ -48,17 +49,48 @@ def get_pinecone_index():
     return pc.Index(index_name)
 
 
-def chunk_text(text: str) -> list[Document]:
+def make_chunk_id(source: str, text: str) -> str:
+    """Stable, content-derived ID for a chunk.
+
+    The same (source, text) always gives the same ID, in any process and on any
+    machine, so re-ingesting an unchanged source overwrites its vectors instead
+    of duplicating them, and any other index built from the same chunks can use
+    the same ID. Python's built-in hash() is NOT usable here: it is salted per
+    process, so it changes between runs.
+    """
+    digest = hashlib.sha256(f"{source}\x00{text}".encode("utf-8")).hexdigest()
+    return digest[:32]  # 128 bits: collisions are not a practical concern
+
+
+def chunk_text(text: str, source: str) -> list[Document]:
+    # Normalize line endings first: the splitter separates on "\n\n" and "\n",
+    # and the same file saved with CRLF would otherwise chunk (and hash) differently.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=500,
         chunk_overlap=50
     )
-    return splitter.create_documents([text])
+
+    docs_by_id: dict[str, Document] = {}
+    for doc in splitter.create_documents([text]):
+        chunk_id = make_chunk_id(source, doc.page_content)
+        if chunk_id in docs_by_id:
+            continue  # identical text in the same source: keep one copy
+        doc.id = chunk_id
+        doc.metadata["chunk_id"] = chunk_id
+        doc.metadata["source"] = source
+        docs_by_id[chunk_id] = doc
+
+    return list(docs_by_id.values())
 
 
 def store_in_pinecone(docs: list[Document], namespace: str) -> int:
     """BLOCKING (embeddings + Pinecone network calls). From async code, call it
-    through asyncio.to_thread so the event loop stays free."""
+    through asyncio.to_thread so the event loop stays free.
+
+    Each chunk is upserted under its stable ID, so ingesting the same source
+    again replaces its vectors instead of adding duplicates."""
     embeddings = get_embeddings()
     vectorstore = PineconeVectorStore(
         index_name="doc-assistant",
@@ -66,7 +98,7 @@ def store_in_pinecone(docs: list[Document], namespace: str) -> int:
         namespace=namespace,
         pinecone_api_key=os.getenv("PINECONE_API_KEY")
     )
-    vectorstore.add_documents(docs)
+    vectorstore.add_documents(docs, ids=[doc.id for doc in docs])
     return len(docs)
 
 
@@ -118,7 +150,7 @@ async def ingest_url(url: str, name: str) -> int:
     if response.status_code != 200:
         raise UserInputError(f"Could not fetch README from {owner}/{repo} (branch: main)")
 
-    docs = chunk_text(response.text)
+    docs = chunk_text(response.text, source=name)
     return await asyncio.to_thread(store_in_pinecone, docs, name)
 
 
@@ -165,5 +197,5 @@ async def ingest_file(file, name: str) -> int:
     if not text.strip():
         raise UserInputError("No readable text found in this file")
 
-    docs = chunk_text(text)
+    docs = chunk_text(text, source=name)
     return await asyncio.to_thread(store_in_pinecone, docs, name)
