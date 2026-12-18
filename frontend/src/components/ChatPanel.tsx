@@ -1,4 +1,6 @@
-import { useState, useRef, useEffect } from "react";
+import { memo, useState, useRef, useEffect } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { streamQueryDocs } from "../api/query";
 
 interface Message {
@@ -16,6 +18,67 @@ const PROVIDERS = [
   { id: "groq", label: "Groq", model: "openai/gpt-oss-20b" },
   { id: "gemini", label: "Gemini", model: "gemini-3.6-flash" },
 ];
+
+// Styles for model answers. Tailwind's preflight strips default list/heading
+// styles, so each element is styled explicitly.
+// Security: react-markdown does not render raw HTML, and images are disabled on
+// purpose: an image URL written by the model (e.g. via prompt injection in a
+// document) would make the browser send a request to that URL on its own.
+const markdownComponents: Components = {
+  p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0">{children}</p>,
+  strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
+  em: ({ children }) => <em className="italic">{children}</em>,
+  ul: ({ children }) => <ul className="list-disc pl-5 my-2 space-y-1">{children}</ul>,
+  ol: ({ children }) => <ol className="list-decimal pl-5 my-2 space-y-1">{children}</ol>,
+  li: ({ children }) => <li className="pl-0.5">{children}</li>,
+  h1: ({ children }) => <h1 className="text-base font-semibold text-white mt-4 mb-2 first:mt-0">{children}</h1>,
+  h2: ({ children }) => <h2 className="text-[15px] font-semibold text-white mt-4 mb-2 first:mt-0">{children}</h2>,
+  h3: ({ children }) => <h3 className="text-sm font-semibold text-white mt-3 mb-1.5 first:mt-0">{children}</h3>,
+  blockquote: ({ children }) => (
+    <blockquote className="border-l-2 border-emerald-500/40 pl-3 my-2 text-white/60">{children}</blockquote>
+  ),
+  hr: () => <hr className="my-3 border-white/10" />,
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-emerald-400 underline underline-offset-2 hover:text-emerald-300"
+    >
+      {children}
+    </a>
+  ),
+  code: ({ children }) => (
+    <code className="px-1.5 py-0.5 rounded bg-white/10 text-[0.85em] font-mono">{children}</code>
+  ),
+  pre: ({ children }) => (
+    <pre className="my-2 p-3 rounded-lg bg-black/30 border border-white/[0.06] overflow-x-auto text-xs leading-relaxed [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-white/80">
+      {children}
+    </pre>
+  ),
+  table: ({ children }) => (
+    <div className="my-2 overflow-x-auto">
+      <table className="text-xs border-collapse">{children}</table>
+    </div>
+  ),
+  th: ({ children }) => (
+    <th className="border border-white/10 px-2 py-1 text-left font-semibold">{children}</th>
+  ),
+  td: ({ children }) => <td className="border border-white/10 px-2 py-1">{children}</td>,
+  img: () => null,
+};
+
+const remarkPlugins = [remarkGfm];
+
+// memo: only re-parse a message when its own text changes, not on every
+// streamed token of the message being written.
+const MarkdownMessage = memo(function MarkdownMessage({ content }: { content: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={remarkPlugins} components={markdownComponents}>
+      {content}
+    </ReactMarkdown>
+  );
+});
 
 function SourcesToggle({ sources }: { sources: string[] }) {
   const [open, setOpen] = useState(false);
@@ -191,18 +254,24 @@ export function ChatPanel({ namespace }: ChatPanelProps) {
                 </div>
 
                 <div className={`flex-1 min-w-0 ${msg.role === "user" ? "flex flex-col items-end" : ""}`}>
-                  <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed max-w-[90%] sm:max-w-[85%] whitespace-pre-wrap break-words ${
+                  <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed max-w-[90%] sm:max-w-[85%] break-words ${
                     msg.role === "user"
-                      ? "bg-blue-600 text-white rounded-tr-sm"
+                      ? "bg-blue-600 text-white rounded-tr-sm whitespace-pre-wrap"
                       : "bg-white/[0.04] border border-white/[0.06] text-white/85 rounded-tl-sm"
                   }`}>
-                    {msg.content || (loading && i === messages.length - 1 ? (
+                    {msg.content ? (
+                      msg.role === "assistant" ? (
+                        <MarkdownMessage content={msg.content} />
+                      ) : (
+                        msg.content
+                      )
+                    ) : loading && i === messages.length - 1 ? (
                       <span className="inline-flex gap-1">
                         <span className="w-1.5 h-1.5 rounded-full bg-white/30 animate-bounce" style={{ animationDelay: "0ms" }} />
                         <span className="w-1.5 h-1.5 rounded-full bg-white/30 animate-bounce" style={{ animationDelay: "150ms" }} />
                         <span className="w-1.5 h-1.5 rounded-full bg-white/30 animate-bounce" style={{ animationDelay: "300ms" }} />
                       </span>
-                    ) : null)}
+                    ) : null}
                   </div>
 
                   {msg.sources && msg.sources.length > 0 && (
